@@ -24,6 +24,8 @@ import { mailConfigured, sendMail } from "./mail.mjs";
 import { recentSeries, recordPoints } from "./points-history.mjs";
 import { renderPointsChart } from "./chart.mjs";
 import { WAIT_MINUTES } from "./wait.mjs";
+import { fetchPrizeQuotas } from "./prizes.mjs";
+import { bestRedemption, formatCombo, formatQuotas, projectToYearEnd } from "./plan.mjs";
 import {
   T,
   band,
@@ -246,6 +248,41 @@ if (REMIND) {
            积分曲线需要至少两天的记录，今天这条已经存下了，明早开始显示趋势。
          </div>`;
 
+  /**
+   * 积分规划：到年底还能攒多少、怎么换代金券最划算。
+   * 额度是实时问平台要的（只读），拿不到就整块不显示，不影响结果邮件。
+   */
+  let plan = null;
+  try {
+    const tiers = await fetchPrizeQuotas();
+    if (tiers?.length && s.pointsAfter != null) {
+      const proj = projectToYearEnd(s.pointsAfter, {
+        dailyRate: Number(process.env.GROW_PLAN_DAILY || 80),
+        weeklyRate: Number(process.env.GROW_PLAN_WEEKLY || 50),
+      });
+      plan = { ...proj, tiers, redeem: bestRedemption(proj.projected, tiers) };
+    }
+  } catch {
+    plan = null;
+  }
+
+  const planBlock = plan
+    ? `<div style="margin-top:22px">
+         ${sectionLabel("积分规划", `${plan.projected} 分 · 可换 ${plan.redeem.value} 元`)}
+         <div style="background:${T.card};border:1px solid ${T.line};border-radius:12px;padding:2px 16px 12px">
+           <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
+             ${row("预计 " + plan.end, `${plan.projected} 分`, T.ink)}
+             ${row("建议兑换", `${formatCombo(plan.redeem.items)} = ${plan.redeem.value} 元`)}
+             ${row("还能换", formatQuotas(plan.tiers), T.muted)}
+           </table>
+           <div style="color:${T.faint};font-size:11px;line-height:1.8;margin-top:8px">
+             积分 ${plan.end} 前用完（次年 1 月 1 日 0 点清零）；代金券兑换后 30 天内有效，只能抵按需 / 包月。
+             ${plan.redeem.leftover > 0 ? `尾数 ${plan.redeem.leftover} 分凑不上一档，会作废。` : ""}
+           </div>
+         </div>
+       </div>`
+    : "";
+
   // 标题里的分数跟头部保持一致：写「今日一共赚了多少」，不是签到这一项的分值
   const subjectPoints = delta > 0 ? `今日 +${delta}` : "今日已签";
   subject = `✅ 华为云签到${gained ? "成功" : "完成"} · ${md} · ${subjectPoints}（积分 ${pts}）`;
@@ -317,11 +354,18 @@ if (REMIND) {
       ${row("下次执行", `明天 ${RUN_AT}`)}
     </table>
     ${chartBlock}
+    ${planBlock}
     ${tasksBlock(tasks, { showHeader: false, showChips: false })}
     ${delayNote}
     ${starNote}`;
 
   lines = [`结果：${detail}`, `积分：${pointsText}`, `时间：${day} ${hhmm}（${weekday}）`];
+  if (plan) {
+    lines.push(
+      `积分规划：预计 ${plan.end} 到 ${plan.projected} 分，建议换 ${formatCombo(plan.redeem.items)} = ${plan.redeem.value} 元`,
+    );
+    if (plan.redeem.leftover > 0) lines.push(`尾数 ${plan.redeem.leftover} 分会作废（凑不上一档）`);
+  }
   if (starAttention.length) lines.push(...starAttention.map((r) => `${r.title}：${r.detail}`));
   if (delayedResults.length) lines.push(...delayedResults.map((r) => `${r.title}：${r.detail}`));
   if (tasks.length) {
