@@ -25,7 +25,7 @@ import { recentSeries, recordPoints } from "./points-history.mjs";
 import { renderPointsChart } from "./chart.mjs";
 import { WAIT_MINUTES } from "./wait.mjs";
 import { fetchPrizeQuotas } from "./prizes.mjs";
-import { bestRedemption, formatCombo, formatQuotas, projectToYearEnd } from "./plan.mjs";
+import { bestRedemption, formatCombo, projectToYearEnd } from "./plan.mjs";
 import {
   T,
   band,
@@ -256,31 +256,96 @@ if (REMIND) {
   try {
     const tiers = await fetchPrizeQuotas();
     if (tiers?.length && s.pointsAfter != null) {
+      const dailyRate = Number(process.env.GROW_PLAN_DAILY || 80);
       const proj = projectToYearEnd(s.pointsAfter, {
-        dailyRate: Number(process.env.GROW_PLAN_DAILY || 80),
+        dailyRate,
         weeklyRate: Number(process.env.GROW_PLAN_WEEKLY || 50),
       });
-      plan = { ...proj, tiers, redeem: bestRedemption(proj.projected, tiers) };
+      plan = {
+        ...proj,
+        dailyRate,
+        tiers,
+        // 只给一个方案：按年底预计积分能凑出的最优组合
+        redeem: bestRedemption(proj.projected, tiers),
+      };
     }
   } catch {
     plan = null;
   }
 
+  /**
+   * 积分规划放在整封邮件最下面：先看今天签没签上，再看积分的长期安排。
+   *
+   * 只给一个建议（年底攒满后一次性换），规则说明放整块最后——「一单一张券」
+   * 这类限制比数字更容易被忽略，得跟在表格后面提醒，不然换了券也用不出去。
+   */
   const planBlock = plan
-    ? `<div style="margin-top:22px">
-         ${sectionLabel("积分规划", `${plan.projected} 分 · 可换 ${plan.redeem.value} 元`)}
-         <div style="background:${T.card};border:1px solid ${T.line};border-radius:12px;padding:2px 16px 12px">
-           <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
-             ${row("预计 " + plan.end, `${plan.projected} 分`, T.ink)}
-             ${row("建议兑换", `${formatCombo(plan.redeem.items)} = ${plan.redeem.value} 元`)}
-             ${row("还能换", formatQuotas(plan.tiers), T.muted)}
-           </table>
-           <div style="color:${T.faint};font-size:11px;line-height:1.8;margin-top:8px">
-             积分 ${plan.end} 前用完（次年 1 月 1 日 0 点清零）；代金券兑换后 30 天内有效，只能抵按需 / 包月。
-             ${plan.redeem.leftover > 0 ? `尾数 ${plan.redeem.leftover} 分凑不上一档，会作废。` : ""}
-           </div>
-         </div>
-       </div>`
+    ? (() => {
+        const tiers = [...plan.tiers].sort((a, b) => a.face - b.face);
+        const picked = new Map(plan.redeem.items.map((i) => [i.face, i.count]));
+        const head = `padding:0 0 6px;color:${T.faint};font-size:11px;border-bottom:1px solid ${T.hair}`;
+        const cell = (last) =>
+          `padding:8px 0;font-size:12px${last ? "" : `;border-bottom:1px solid ${T.hair}`}`;
+
+        const rows = tiers
+          .map((t, i) => {
+            const n = picked.get(t.face) || 0;
+            const soldOut = t.remaining <= 0;
+            const dim = soldOut ? T.faint : T.body;
+            const num = cell(i === tiers.length - 1);
+            return `<tr>
+              <td style="${num};color:${dim};text-align:left">${t.face} 元券</td>
+              <td align="right" style="${num};color:${T.faint}">${t.cost}</td>
+              <td align="right" style="${num};color:${dim}">${soldOut ? "已用满" : `${t.remaining} 张`}</td>
+              <td align="right" style="${num};color:${n ? T.amber : T.faint};font-weight:${n ? 700 : 400}">${n ? `${n} 张` : "—"}</td>
+            </tr>`;
+          })
+          .join("");
+
+        /**
+         * 三条规则是平台通用条款（跟账号无关），写成常量；
+         * 只有「清零日期」和「尾数」是从实时数据里取的。
+         * 这里不要写具体金额的例子——「200 元券配 203 元订单」是按某台服务器
+         * 29.01 元/月算出来的，换个账号或换种消费就不成立。
+         */
+        const tips = [
+          "一单只能用一张券，券多了要拆成多单；每单金额略高于券面最划算（如 200 元券对应 200 元以上的订单）。",
+          "券只能抵按需 / 包月，包年用不了；兑换后 30 天过期，月底再兑、兑完马上下单。",
+          plan.redeem.leftover > 0
+            ? `积分 ${plan.end} 前清零（次年 1 月 1 日 0 点），尾数 ${plan.redeem.leftover} 分凑不上一档会作废。`
+            : `积分 ${plan.end} 前清零（次年 1 月 1 日 0 点），当年不用就没了。`,
+        ];
+
+        return `<div style="margin-top:24px">
+          ${sectionLabel("积分规划", `${plan.end} 预计 ${plan.projected} 分 · 可换 ${plan.redeem.value} 元`)}
+          <div style="background:${T.card};border:1px solid ${T.line};border-radius:12px;padding:12px 16px 10px">
+            <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
+              <tr>
+                <td style="${head};text-align:left">面额</td>
+                <td align="right" style="${head}">需积分</td>
+                <td align="right" style="${head}">今年还剩</td>
+                <td align="right" style="${head}">建议换</td>
+              </tr>
+              ${rows}
+            </table>
+          </div>
+          <div style="margin-top:12px;background:${T.greenBg};border:1px solid #D1FADF;border-radius:12px;padding:14px 16px">
+            <div style="color:${T.ink};font-size:13px;font-weight:700;margin-bottom:7px">兑换建议</div>
+            <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
+              ${tips
+                .map(
+                  (x, i) => `<tr>
+                <td width="17" valign="top" style="color:#0E9F6E;font-size:12px;font-weight:700;line-height:1.9">${
+                  i + 1
+                }</td>
+                <td style="color:#14532D;font-size:12px;line-height:1.9">${x}</td>
+              </tr>`,
+                )
+                .join("")}
+            </table>
+          </div>
+        </div>`;
+      })()
     : "";
 
   // 标题里的分数跟头部保持一致：写「今日一共赚了多少」，不是签到这一项的分值
@@ -354,17 +419,31 @@ if (REMIND) {
       ${row("下次执行", `明天 ${RUN_AT}`)}
     </table>
     ${chartBlock}
-    ${planBlock}
     ${tasksBlock(tasks, { showHeader: false, showChips: false })}
     ${delayNote}
-    ${starNote}`;
+    ${starNote}
+    ${planBlock}`;
 
   lines = [`结果：${detail}`, `积分：${pointsText}`, `时间：${day} ${hhmm}（${weekday}）`];
   if (plan) {
     lines.push(
-      `积分规划：预计 ${plan.end} 到 ${plan.projected} 分，建议换 ${formatCombo(plan.redeem.items)} = ${plan.redeem.value} 元`,
+      `积分规划：预计 ${plan.end} 到 ${plan.projected} 分，建议换 ${formatCombo(plan.redeem.items) || "—"} = ${plan.redeem.value} 元（耗 ${plan.redeem.used} 分）`,
     );
-    if (plan.redeem.leftover > 0) lines.push(`尾数 ${plan.redeem.leftover} 分会作废（凑不上一档）`);
+    // 纯文本版也逐档给出「还剩 / 建议换几张」，和 HTML 表格同一口径
+    lines.push(
+      `代金券额度：${[...plan.tiers]
+        .sort((a, b) => a.face - b.face)
+        .map((t) => {
+          const n = plan.redeem.items.find((i) => i.face === t.face)?.count || 0;
+          return `${t.face}元 剩${t.remaining} 换${n}`;
+        })
+        .join(" · ")}`,
+    );
+    lines.push(
+      `兑换建议：一单只能用一张券，券多要拆多单、每单金额略高于券面；券只抵按需/包月、30 天过期，月底再兑${
+        plan.redeem.leftover > 0 ? `；尾数 ${plan.redeem.leftover} 分凑不上一档会作废` : ""
+      }`,
+    );
   }
   if (starAttention.length) lines.push(...starAttention.map((r) => `${r.title}：${r.detail}`));
   if (delayedResults.length) lines.push(...delayedResults.map((r) => `${r.title}：${r.detail}`));

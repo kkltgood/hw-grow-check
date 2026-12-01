@@ -102,11 +102,3 @@ export function bestRedemption(points, tiers = []) {
 export function formatCombo(items = []) {
   return items.map((i) => `${i.face}元×${i.count}`).join(" + ");
 }
-
-/** 剩余额度：只列还能换的，避免一行全是 0 */
-export function formatQuotas(tiers = []) {
-  return tiers
-    .filter((t) => t.remaining > 0)
-    .map((t) => `${t.face}元×${t.remaining}`)
-    .join(" · ");
-}
