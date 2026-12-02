@@ -23,14 +23,23 @@ function ymd(date) {
 }
 
 /**
+ * 兜底速率：纯自动化节奏（签到 10 + DevSpace 30 + 鸿蒙 10 + Star 30 = 80），
+ * 每周 Star 再 50。只在「历史数据不够算实测」时用。
+ */
+export const DEFAULT_RATES = { dailyRate: 80, weeklyRate: 50 };
+
+/**
  * 从今天算到本年 12-31 还能拿多少分。
- * 默认按「纯自动化」的节奏：每天 80（签到 10 + DevSpace 30 + 鸿蒙 10 + Star 30），
- * 每周 Star 50。可用 GROW_PLAN_DAILY / GROW_PLAN_WEEKLY 覆盖。
+ * 速率默认取兜底值，实际调用方一般传实测日增（见 points-history 的 measuredDailyRate）；
+ * 也可用 GROW_PLAN_DAILY / GROW_PLAN_WEEKLY 强制覆盖。
  *
  * @param {number} current 当前积分
  * @param {{dailyRate?: number, weeklyRate?: number, now?: Date}} [opts]
  */
-export function projectToYearEnd(current, { dailyRate = 80, weeklyRate = 50, now = new Date() } = {}) {
+export function projectToYearEnd(
+  current,
+  { dailyRate = DEFAULT_RATES.dailyRate, weeklyRate = DEFAULT_RATES.weeklyRate, now = new Date() } = {},
+) {
   const today = ymd(now);
   const year = today.slice(0, 4);
   const end = `${year}-12-31`;
@@ -101,4 +110,19 @@ export function bestRedemption(points, tiers = []) {
 /** 「200元×2 + 5元×1」这种给人看的说法 */
 export function formatCombo(items = []) {
   return items.map((i) => `${i.face}元×${i.count}`).join(" + ");
+}
+
+/**
+ * 年度额度能吃下多少钱：Σ(今年还剩 × 面额)。
+ *
+ * 积分 10 分 = 1 元，所以「额度上限」就是兑换的天花板——分攒得再多，
+ * 各档年度上限用完了也换不出来，多出来的分年内只能作废。
+ */
+export function quotaValue(tiers = []) {
+  return tiers.reduce((sum, t) => sum + Math.max(0, Number(t.remaining) || 0) * (Number(t.face) || 0), 0);
+}
+
+/** 兑满所有额度需要的积分（10 分 = 1 元） */
+export function quotaPoints(tiers = []) {
+  return quotaValue(tiers) * 10;
 }

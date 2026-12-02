@@ -21,11 +21,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "./config.mjs";
 import { mailConfigured, sendMail } from "./mail.mjs";
-import { recentSeries, recordPoints } from "./points-history.mjs";
+import { measuredDailyRate, readHistory, recentSeries, recordPoints } from "./points-history.mjs";
 import { renderPointsChart } from "./chart.mjs";
 import { WAIT_MINUTES } from "./wait.mjs";
 import { fetchPrizeQuotas } from "./prizes.mjs";
-import { bestRedemption, formatCombo, projectToYearEnd } from "./plan.mjs";
+import { DEFAULT_RATES, bestRedemption, formatCombo, projectToYearEnd, quotaPoints, quotaValue } from "./plan.mjs";
 import {
   T,
   band,
@@ -78,6 +78,16 @@ const weekday = new Intl.DateTimeFormat("zh-CN", { timeZone: TZ, weekday: "long"
 
 /** 每日定时任务的执行时刻，只用于邮件文案；改定时任务时同步这里（或设 GROW_RUN_AT） */
 const RUN_AT = process.env.GROW_RUN_AT || "09:15";
+
+/**
+ * 把 YYYY-MM-DD 往前推 n 天，返回 MM-DD。
+ * 兑换建议里的起始日靠它算：几张券就得从清零日倒推几天，
+ * 这样文案里不需要出现任何具体年份。
+ */
+function mdAdd(dateStr, days) {
+  const t = Date.parse(`${dateStr}T00:00:00+08:00`) + days * 86400000;
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, month: "2-digit", day: "2-digit" }).format(new Date(t));
+}
 
 function readState() {
   try {
@@ -287,15 +297,24 @@ if (REMIND) {
   try {
     const tiers = await fetchPrizeQuotas();
     if (tiers?.length && s.pointsAfter != null) {
-      const dailyRate = Number(process.env.GROW_PLAN_DAILY || 80);
-      const proj = projectToYearEnd(s.pointsAfter, {
-        dailyRate,
-        weeklyRate: Number(process.env.GROW_PLAN_WEEKLY || 50),
-      });
+      /**
+       * 日增速率：优先用历史实测，历史不够才退回兜底值。
+       * 写死 80 的问题是它只在「Star 池子还没刷完 + 任务没改版」时成立，
+       * 而实测中位数会跟着实际到账一起变；环境变量仍可强制覆盖。
+       */
+      const measured = measuredDailyRate(readHistory(config.dataDir));
+      const forced = Number(process.env.GROW_PLAN_DAILY) || 0;
+      const dailyRate = forced || measured || DEFAULT_RATES.dailyRate;
+      const weeklyRate = Number(process.env.GROW_PLAN_WEEKLY) || DEFAULT_RATES.weeklyRate;
+      const proj = projectToYearEnd(s.pointsAfter, { dailyRate, weeklyRate });
       plan = {
         ...proj,
         dailyRate,
+        weeklyRate,
+        rateSource: forced ? "手动指定的" : measured ? "近 14 天实测的" : "默认节奏的",
         tiers,
+        quota: quotaValue(tiers),
+        quotaPts: quotaPoints(tiers),
         // 只给一个方案：按年底预计积分能凑出的最优组合
         redeem: bestRedemption(proj.projected, tiers),
       };
@@ -335,17 +354,44 @@ if (REMIND) {
 
         /**
          * 三条规则是平台通用条款（跟账号无关），写成常量；
-         * 只有「清零日期」和「尾数」是从实时数据里取的。
+         * 只有「清零日期」「尾数」「分几天兑」是从实时数据里推的。
          * 这里不要写具体金额的例子——「200 元券配 203 元订单」是按某台服务器
          * 29.01 元/月算出来的，换个账号或换种消费就不成立。
+         *
+         * 年份一律不写死：「当年 / 次年」，起始日由清零日往前推，
+         * 明年、后年同一个模板不用改字。
          */
+        // 券的张数是各档取数之和（200×2 + 5×1 = 3 张），不是 items 的档数
+        const n = plan.redeem.items.reduce((sum, i) => sum + i.count, 0);
+        const minTier = tiers[0]; // tiers 已按面额升序
         const tips = [
           "一单只能用一张券，券多了要拆成多单；每单金额略高于券面最划算（如 200 元券对应 200 元以上的订单）。",
-          "券只能抵按需 / 包月，包年用不了；兑换后 30 天过期，月底再兑、兑完马上下单。",
+          "券只能抵按需 / 包月，包年用不了；兑换后 30 天有效期，兑完当天下单。",
+          // 每档每天限兑 1 张，所以几张券就得铺几天，最后一天正好落在清零日
+          ...(n > 1
+            ? [
+                `${n} 张要分 ${n} 天兑（每档每天限兑 1 张）：从 ${mdAdd(
+                  plan.end,
+                  -(n - 1),
+                )} 起每天兑 1 张，别全压到最后一天。`,
+              ]
+            : []),
           plan.redeem.leftover > 0
-            ? `积分 ${plan.end} 前清零（次年 1 月 1 日 0 点），尾数 ${plan.redeem.leftover} 分凑不上一档会作废。`
-            : `积分 ${plan.end} 前清零（次年 1 月 1 日 0 点），当年不用就没了。`,
+            ? `积分当年 12-31 24:00（次年 1 月 1 日 0 点）清零；尾数 ${plan.redeem.leftover} 分凑不够最低一档（${minTier.face} 元 = ${minTier.cost} 分），会作废。`
+            : "积分当年 12-31 24:00（次年 1 月 1 日 0 点）清零，当年不用就没了。",
         ];
+
+        /**
+         * 分攒得比额度还多时，多出来的部分换不成券——这是「别为攒分而攒分」的
+         * 唯一证据，所以单独提醒；额度够吃的时候不显示，免得每封邮件都在喊。
+         */
+        const quotaNote =
+          plan.projected > plan.quotaPts
+            ? `<div style="margin-top:12px;background:${T.orangeBg};border:1px solid #FED7AA;border-radius:12px;padding:12px 16px;color:#7C2D12;font-size:12px;line-height:1.9">
+                <b>额度吃不下这么多分</b>：各档年度上限合计 ${plan.quota} 元，兑满只要 ${plan.quotaPts} 分；
+                按现在的速度年底有 ${plan.projected} 分，超出的 ${plan.projected - plan.quotaPts} 分今年换不成券，不用为攒分追任务。
+              </div>`
+            : "";
 
         return `<div style="margin-top:24px">
           ${sectionLabel("积分规划", `${plan.end} 预计 ${plan.projected} 分 · 可换 ${plan.redeem.value} 元`)}
@@ -359,7 +405,11 @@ if (REMIND) {
               </tr>
               ${rows}
             </table>
+            <div style="color:${T.faint};font-size:11px;margin-top:8px">
+              按${plan.rateSource} ${plan.dailyRate} 分/天 + 每周 ${plan.weeklyRate} 分推算
+            </div>
           </div>
+          ${quotaNote}
           <div style="margin-top:12px;background:${T.greenBg};border:1px solid #D1FADF;border-radius:12px;padding:14px 16px">
             <div style="color:${T.ink};font-size:13px;font-weight:700;margin-bottom:7px">兑换建议</div>
             <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
@@ -458,7 +508,7 @@ if (REMIND) {
   lines = [`结果：${detail}`, `积分：${pointsText}`, `时间：${day} ${hhmm}（${weekday}）`];
   if (plan) {
     lines.push(
-      `积分规划：预计 ${plan.end} 到 ${plan.projected} 分，建议换 ${formatCombo(plan.redeem.items) || "—"} = ${plan.redeem.value} 元（耗 ${plan.redeem.used} 分）`,
+      `积分规划：预计 ${plan.end} 到 ${plan.projected} 分（按${plan.rateSource} ${plan.dailyRate} 分/天推算），建议换 ${formatCombo(plan.redeem.items) || "—"} = ${plan.redeem.value} 元（耗 ${plan.redeem.used} 分）`,
     );
     // 纯文本版也逐档给出「还剩 / 建议换几张」，和 HTML 表格同一口径
     lines.push(
@@ -470,9 +520,21 @@ if (REMIND) {
         })
         .join(" · ")}`,
     );
+    if (plan.projected > plan.quotaPts) {
+      lines.push(
+        `额度提醒：各档年度上限合计 ${plan.quota} 元、兑满只要 ${plan.quotaPts} 分，超出的 ${plan.projected - plan.quotaPts} 分今年换不成券`,
+      );
+    }
+    // 年份写「当年 / 次年」，起始日由清零日倒推，跨年不用改文案
+    const n = plan.redeem.items.reduce((sum, i) => sum + i.count, 0);
+    const minTier = [...plan.tiers].sort((a, b) => a.face - b.face)[0];
     lines.push(
-      `兑换建议：一单只能用一张券，券多要拆多单、每单金额略高于券面；券只抵按需/包月、30 天过期，月底再兑${
-        plan.redeem.leftover > 0 ? `；尾数 ${plan.redeem.leftover} 分凑不上一档会作废` : ""
+      `兑换建议：一单只能用一张券，券多要拆多单、每单金额略高于券面；券只抵按需/包月、30 天有效期，兑完当天下单${
+        n > 1 ? `；${n} 张要分 ${n} 天兑，从 ${mdAdd(plan.end, -(n - 1))} 起每天 1 张` : ""
+      }；积分当年 12-31 24:00（次年 1 月 1 日 0 点）清零${
+        plan.redeem.leftover > 0
+          ? `，尾数 ${plan.redeem.leftover} 分凑不够最低一档（${minTier.face} 元 = ${minTier.cost} 分）会作废`
+          : ""
       }`,
     );
   }
