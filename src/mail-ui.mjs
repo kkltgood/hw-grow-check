@@ -178,13 +178,15 @@ export function sectionLabel(text, extra = "") {
  */
 function taskCard(m) {
   const done = m.done === true;
-  return `<div style="background:${done ? "#FFFFFF" : T.card};border:1px solid ${T.line};
-    border-radius:10px;padding:10px 13px;margin-bottom:6px">
-    <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
-      <tr>
-        <td width="16" style="vertical-align:top;padding-top:1px;font-size:12px;line-height:1.6;
-            color:${done ? T.green : "#D5DAE1"}">${done ? "✓" : "○"}</td>
-        <td style="color:${done ? T.muted : T.ink};font-size:13px;line-height:1.5;padding-right:10px">
+  const note = m.note ? esc(m.note) : "";
+  // 有副标题时用两行：勾选和分数跨行居中，标题与副标题左对齐
+  const span = note ? ' rowspan="2"' : "";
+  const vAlign = note ? "middle" : "top";
+  const check = `<td${span} width="16" style="vertical-align:${vAlign};padding-top:${
+    note ? "0" : "1px"
+  };font-size:12px;line-height:1.6;color:${done ? T.green : "#D5DAE1"}">${done ? "✓" : "○"}</td>`;
+
+  const titleCell = `<td style="color:${done ? T.muted : T.ink};font-size:13px;line-height:1.5;padding-right:10px">
           ${esc(m.title)}${
             m.progress
               ? `<span style="margin-left:8px;font-size:11.5px;font-weight:400;white-space:nowrap">
@@ -193,16 +195,33 @@ function taskCard(m) {
                      style="color:${T.amber};font-weight:600">${esc(m.progress.total)}</span></span>`
               : ""
           }
-        </td>
-        <td align="right" style="white-space:nowrap;font-size:12px;font-weight:600">
+        </td>`;
+
+  const scoreCell = `<td${span} align="right" style="vertical-align:${vAlign};white-space:nowrap;font-size:12px;font-weight:600">
           ${
             done
               ? `<span style="color:${T.green}">已完成</span>
                  <span style="color:${T.faint};font-weight:400">+${esc(m.bonus)}</span>`
               : `<span style="color:${T.amber}">+${esc(m.bonus)}</span>`
           }
-        </td>
+        </td>`;
+
+  // 勾选与分数单元格用 rowspan 跨两行，第二行只剩中间一列
+  const noteRow = note
+    ? `<tr>
+        <td style="color:${T.faint};font-size:11px;line-height:1.65;padding-top:2px;padding-right:10px">${note}</td>
+      </tr>`
+    : "";
+
+  return `<div style="background:${done ? "#FFFFFF" : T.card};border:1px solid ${T.line};
+    border-radius:10px;padding:10px 13px;margin-bottom:6px">
+    <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">
+      <tr>
+        ${check}
+        ${titleCell}
+        ${scoreCell}
       </tr>
+      ${noteRow}
     </table>
   </div>`;
 }

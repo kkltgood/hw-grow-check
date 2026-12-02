@@ -9,8 +9,10 @@
  * 所以这个任务的关键不是「点哪里」，而是「让详情页在最前面停留够 30 秒」。
  * 多标签页同时计时由页面自己的 BroadcastChannel 去重，不会重复加分。
  */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { getUserTasks } from "../api.mjs";
-import { URLS } from "../config.mjs";
+import { URLS, config } from "../config.mjs";
 import { SETTLE_MINUTES, SETTLE_WAIT_MS, waitForResult } from "../wait.mjs";
 
 export const meta = {
@@ -31,6 +33,36 @@ const TARGET = "每日浏览一个鸿蒙案例";
 const FALLBACK_CASE = "https://harmonybp.developer.huaweicloud.com/cases/bff1556a1ad24181be82eba6f77b1ed9";
 
 const DWELL_MS = 40_000;
+
+/**
+ * 把「今天看的是哪个案例」落盘，结果邮件里要显示具体名字。
+ * 页面标题通常带站点后缀，这里优先取 h1，取不到再退回标题并剥掉后缀。
+ */
+function saveCase({ title, url }) {
+  try {
+    const date = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    const clean = String(title || "")
+      .split(/\s+[-|｜]\s+/)[0] // 去掉「xxx - 鸿蒙开发实践中心」这类站点后缀
+      .replace(/^【[^】]*】\s*/, "") // 去掉开头的分类标签
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 60);
+    mkdirSync(config.dataDir, { recursive: true });
+    writeFileSync(
+      join(config.dataDir, "harmony-case.json"),
+      JSON.stringify({ date, title: clean, url, at: new Date().toISOString() }, null, 2),
+      "utf8",
+    );
+    return clean;
+  } catch {
+    return "";
+  }
+}
 
 function findMission(missions) {
   const t = norm(TARGET);
@@ -88,8 +120,13 @@ export async function run({ context, page, log }) {
     await casePage.bringToFront().catch(() => {});
     await casePage.waitForTimeout(2500);
 
-    const title = await casePage.title().catch(() => "");
-    log?.(`已打开案例：${title.slice(0, 40) || casePage.url()}`);
+    // 案例名：优先取详情页 h1，取不到再用 <title>
+    const heading = await casePage
+      .evaluate(() => (document.querySelector("h1")?.innerText || "").split("\n")[0].trim())
+      .catch(() => "");
+    const title = heading || (await casePage.title().catch(() => ""));
+    const caseName = saveCase({ title, url: casePage.url() });
+    log?.(`已打开案例：${caseName || title.slice(0, 40) || casePage.url()}`);
 
     for (let waited = 0; waited < DWELL_MS; waited += 5000) {
       await casePage.waitForTimeout(5000);

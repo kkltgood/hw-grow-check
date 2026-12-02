@@ -111,13 +111,44 @@ function readStarStats(file) {
   }
 }
 
+function readJson(file) {
+  try {
+    const p = join(config.dataDir, file);
+    return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 当天具体做了哪个案例 / 哪个仓库：任务清单那一行的标题下面补一行小字。
+ * 只认「今天确实做过」的记录（日任务看当天、周任务看 7 天内），
+ * 否则昨天的记录会一直挂在今天这封邮件上。
+ */
+function taskNote(title) {
+  const t = normTitle(title);
+  if (t.includes("浏览") && t.includes("鸿蒙")) {
+    const c = readJson("harmony-case.json");
+    return c?.date === day && c.title ? `案例：${c.title}` : "";
+  }
+  const star = STAR_PROGRESS.find((p) => t.includes(normTitle(p.title)));
+  if (!star) return "";
+  const last = readJson(star.file)?.last;
+  if (!last?.repo) return "";
+  const at = Date.parse(last.starredAt || "");
+  const fresh =
+    star.file === "star-case.json" ? last.period === day : Number.isFinite(at) && Date.now() - at < 7 * 86400000;
+  return fresh ? `仓库：${String(last.repo).split("/").pop()}` : "";
+}
+
 function withStarProgress(items) {
   const pairs = STAR_PROGRESS.map((s) => ({ ...s, stats: readStarStats(s.file) })).filter((s) => s.stats);
-  if (!pairs.length) return items;
   return items.map((m) => {
     const title = normTitle(m.title);
     const hit = pairs.find((p) => title.includes(normTitle(p.title)));
-    return hit ? { ...m, progress: { done: hit.stats.starred, total: hit.stats.poolSize } } : m;
+    const base = hit ? { ...m, progress: { done: hit.stats.starred, total: hit.stats.poolSize } } : m;
+    const note = taskNote(m.title);
+    return note ? { ...base, note } : base;
   });
 }
 
