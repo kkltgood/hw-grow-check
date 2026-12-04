@@ -80,6 +80,13 @@ const weekday = new Intl.DateTimeFormat("zh-CN", { timeZone: TZ, weekday: "long"
 const RUN_AT = process.env.GROW_RUN_AT || "09:15";
 
 /**
+ * 平台库存低于这个数就算「告急」，表格里标琥珀色。
+ * 平时库存是几百张、看一眼没信息量；只有真掉下来才值得占一块颜色，
+ * 所以阈值别调高，否则每封邮件都在喊狼来了。
+ */
+const STOCK_ALERT = Number(process.env.GROW_STOCK_ALERT) || 5;
+
+/**
  * 把 YYYY-MM-DD 往前推 n 天，返回 MM-DD。
  * 兑换建议里的起始日靠它算：几张券就得从清零日倒推几天，
  * 这样文案里不需要出现任何具体年份。
@@ -340,13 +347,24 @@ if (REMIND) {
         const rows = tiers
           .map((t, i) => {
             const n = picked.get(t.face) || 0;
-            const soldOut = t.remaining <= 0;
-            const dim = soldOut ? T.faint : T.body;
+            const noStock = t.stock <= 0; // 官方没货（全站共享库存）
+            const used = t.remaining <= 0; // 自己的年度额度用完了
+            const tight = !noStock && t.stock <= STOCK_ALERT; // 库存告急
+            const dim = noStock || used ? T.faint : T.body;
             const num = cell(i === tiers.length - 1);
+            // 告急只标数字本身：整行变橙会让人以为这一档已经不能换了
+            const stockStyle = noStock
+              ? `color:${T.faint}`
+              : tight
+                ? `color:${T.amber};font-weight:700`
+                : `color:${T.body}`;
             return `<tr>
               <td style="${num};color:${dim};text-align:left">${t.face} 元券</td>
               <td align="right" style="${num};color:${T.faint}">${t.cost}</td>
-              <td align="right" style="${num};color:${dim}">${soldOut ? "已用满" : `${t.remaining} 张`}</td>
+              <td align="right" style="${num};${stockStyle}">${noStock ? "无货" : `${t.stock} 张`}</td>
+              <td align="right" style="${num};color:${dim}">${
+                noStock ? "—" : used ? "已用满" : `${t.remaining} 张`
+              }</td>
               <td align="right" style="${num};color:${n ? T.amber : T.faint};font-weight:${n ? 700 : 400}">${n ? `${n} 张` : "—"}</td>
             </tr>`;
           })
@@ -400,13 +418,15 @@ if (REMIND) {
               <tr>
                 <td style="${head};text-align:left">面额</td>
                 <td align="right" style="${head}">需积分</td>
-                <td align="right" style="${head}">今年还剩</td>
+                <td align="right" style="${head}">平台库存</td>
+                <td align="right" style="${head}">今年可换</td>
                 <td align="right" style="${head}">建议换</td>
               </tr>
               ${rows}
             </table>
-            <div style="color:${T.faint};font-size:11px;margin-top:8px">
-              按${plan.rateSource} ${plan.dailyRate} 分/天 + 每周 ${plan.weeklyRate} 分推算
+            <div style="color:${T.faint};font-size:11px;margin-top:8px;line-height:1.7">
+              平台库存是官方当时还剩多少张（全站共享，随时会被兑走；≤ ${STOCK_ALERT} 张标橙）；今年可换 = 年度上限 − 已兑。
+              <br>按${plan.rateSource} ${plan.dailyRate} 分/天 + 每周 ${plan.weeklyRate} 分推算
             </div>
           </div>
           ${quotaNote}
@@ -510,13 +530,16 @@ if (REMIND) {
     lines.push(
       `积分规划：预计 ${plan.end} 到 ${plan.projected} 分（按${plan.rateSource} ${plan.dailyRate} 分/天推算），建议换 ${formatCombo(plan.redeem.items) || "—"} = ${plan.redeem.value} 元（耗 ${plan.redeem.used} 分）`,
     );
-    // 纯文本版也逐档给出「还剩 / 建议换几张」，和 HTML 表格同一口径
+    // 纯文本版也逐档给出「平台库存 / 今年可换 / 建议换几张」，和 HTML 表格同一口径
     lines.push(
       `代金券额度：${[...plan.tiers]
         .sort((a, b) => a.face - b.face)
         .map((t) => {
           const n = plan.redeem.items.find((i) => i.face === t.face)?.count || 0;
-          return `${t.face}元 剩${t.remaining} 换${n}`;
+          // 纯文本没有颜色，告急就用 ⚠ 顶上去
+          const stock =
+            t.stock > 0 ? `库存${t.stock}${t.stock <= STOCK_ALERT ? "⚠" : ""}` : "无货";
+          return `${t.face}元 ${stock} 可换${t.stock > 0 ? t.remaining : 0} 换${n}`;
         })
         .join(" · ")}`,
     );
