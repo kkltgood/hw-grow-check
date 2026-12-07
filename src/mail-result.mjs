@@ -193,6 +193,18 @@ const tasks = withStarProgress(
 /** 签到值多少分：优先取任务清单，读不到按 10 分，用于「0 / 10」这类文案 */
 const signBonus = Number((tasks.find((m) => /签到/.test(m.title || "")) || {}).bonus) || 10;
 
+/**
+ * 「今天加了多少分」不等于「该加的分都到了」：delayed 是动作做完、平台还没记账，
+ * failed 是干脆没跑完。只要有一项没到账，头部就不能是绿色 —— 绿色会让人以为
+ * 今天的分全齐了，实际等到晚上才发现少了一笔（12-07 就这么漏看了每周 Star 的 50 分）。
+ */
+const failedResults = todayState ? (s.results || []).filter((r) => r.status === "failed") : [];
+const unsettledResults = [...failedResults, ...delayedResults];
+const bonusOfTitle = (t) => Number((tasks.find((m) => m.title === t) || {}).bonus) || 0;
+const unsettledPts = unsettledResults.reduce((a, r) => a + bonusOfTitle(r.title), 0);
+/** 标题对不上就推不出分值，宁可不写「约 +0 分」 */
+const unsettledHint = unsettledPts > 0 ? `（约 +${unsettledPts} 分）` : "";
+
 const detail = checkin?.detail || (todayState ? "已签到" : "已完成（未见今日记录）");
 const streak = Number(checkin?.streak || (detail.match(/连续\s*(\d+)\s*天/) || [])[1] || 0);
 const perDay = Number((detail.match(/\+(\d+)/) || [])[1] || 0);
@@ -451,7 +463,10 @@ if (REMIND) {
 
   // 标题里的分数跟头部保持一致：写「今日一共赚了多少」，不是签到这一项的分值
   const subjectPoints = delta > 0 ? `今日 +${delta}` : "今日已签";
-  subject = `✅ 华为云签到${gained ? "成功" : "完成"} · ${md} · ${subjectPoints}（积分 ${pts}）`;
+  // 有分没到账时主题换成 ⚠️，扫一眼收件箱就知道这封要看
+  subject = unsettledResults.length
+    ? `⚠️ 华为云签到${gained ? "成功" : "完成"} · ${md} · ${subjectPoints}，${unsettledResults.length} 项未到账（积分 ${pts}）`
+    : `✅ 华为云签到${gained ? "成功" : "完成"} · ${md} · ${subjectPoints}（积分 ${pts}）`;
 
   const pointsText =
     s.pointsBefore != null && s.pointsAfter != null
@@ -467,15 +482,28 @@ if (REMIND) {
         }`
       : String(pts);
 
-  const title = gained ? "签到成功" : "今日已签到";
   /**
-   * 头部只说「今天一共赚了多少」：药丸给数字，小字再补一句连续天数，
-   * 签到本身的分值放任务清单里，避免同一封邮件出现两个不同的「今日得分」。
+   * 头部只说「今天一共赚了多少」：药丸本来给数字，小字补连续天数。
+   * 但有分没到账时药丸换成「N 项未到账」，数字退到副标题里 ——
+   * 这一档信息比「+80 分」更要紧，不能让人以为今天就这些。
    */
-  const subtitle =
+  const baseTitle = gained ? "签到成功" : "今日已签到";
+  const title = unsettledResults.length
+    ? `${baseTitle}，${unsettledResults.length} 项分数没到账`
+    : baseTitle;
+  const unsettledLine = unsettledResults.length
+    ? `另有 ${unsettledResults.length} 项没到账${unsettledHint}：${unsettledResults
+        .map((r) => r.title)
+        .join("、")}`
+    : "";
+  const subtitle = [
     delta > 0
       ? `今日累计 +${delta} 分${streak ? `，已连续签到 ${streak} 天` : ""}`
-      : `今天已经签过了${streak ? `，已连续签到 ${streak} 天` : ""}，没有重复加分`;
+      : `今天已经签过了${streak ? `，已连续签到 ${streak} 天` : ""}，没有重复加分`,
+    unsettledLine,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const starNote = starAttention.length
     ? notice(
@@ -488,15 +516,16 @@ if (REMIND) {
 
   /**
    * 延迟结算不是故障：Star / 鸿蒙 / DevSpace 的动作都做完了，只是平台还没记分。
-   * 单独用绿色提示说清楚，免得收件人把它当成失败去重跑。
+   * 但它是「有分没到账」，头部已经转橙，这块就不能再用绿色（绿色在这里等于
+   * 「一切都好」，会跟头部打架）；改用橙色说清楚：不用重跑，等就行。
    */
   const delayNote = delayedResults.length
     ? notice(
-        T.green,
+        T.orange,
         "已执行，等平台结算",
         `${delayedResults.map((r) => esc(`${r.title}：${r.detail}`)).join("<br>")}
          <span style="display:block;margin-top:6px;color:${T.muted}">分数只会晚到、不会丢，明天任务页会显示已完成，不用重跑。</span>`,
-        { bg: T.greenBg },
+        { bg: T.orangeBg },
       )
     : "";
 
@@ -525,7 +554,14 @@ if (REMIND) {
     ${starNote}
     ${planBlock}`;
 
-  lines = [`结果：${detail}`, `积分：${pointsText}`, `时间：${day} ${hhmm}（${weekday}）`];
+  lines = [
+    `结果：${detail}`,
+    `积分：${pointsText}`,
+    ...(unsettledResults.length
+      ? [`到账：${unsettledResults.length} 项还没到账${unsettledHint} —— ${unsettledResults.map((r) => r.title).join("、")}`]
+      : []),
+    `时间：${day} ${hhmm}（${weekday}）`,
+  ];
   if (plan) {
     lines.push(
       `积分规划：预计 ${plan.end} 到 ${plan.projected} 分（按${plan.rateSource} ${plan.dailyRate} 分/天推算），建议换 ${formatCombo(plan.redeem.items) || "—"} = ${plan.redeem.value} 元（耗 ${plan.redeem.used} 分）`,
@@ -570,12 +606,19 @@ if (REMIND) {
 
   html = shell({
     band: band({
-      tone: "ok",
+      // 有分没到账就不给绿：failed → 红，delayed → 橙，全到账才绿
+      tone: failedResults.length ? "fail" : delayedResults.length ? "warn" : "ok",
       right: brand,
       title: title,
       subtitle: esc(subtitle),
-      // 药丸显示「今天一共赚了多少」，签到本身的分值写到副标题里
-      badge: bandPill(delta > 0 ? `+${delta} 分` : "今日无新增"),
+      // 药丸平时显示「今天一共赚了多少」；有缺项时优先提示缺项
+      badge: bandPill(
+        unsettledResults.length
+          ? `${unsettledResults.length} 项未到账`
+          : delta > 0
+            ? `+${delta} 分`
+            : "今日无新增",
+      ),
     }),
     body,
     footer: footerText(`下次执行：明天 ${RUN_AT}`),
