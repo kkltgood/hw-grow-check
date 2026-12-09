@@ -4,9 +4,9 @@
 
 *Huawei Cloud Developer Growth Center — auto check-in & daily task automation, built with Node.js and Playwright.*
 
-覆盖新版成长中心（[grow.developer.huaweicloud.com](https://grow.developer.huaweicloud.com/)）的签到、AI DevSpace 体验、鸿蒙案例浏览和 GitCode Star，每日任务满分 80 分，不用手动点页面。纯 Node.js + Playwright 实现，可交给智能体、cron 或任意调度器定时运行。
+覆盖新版成长中心（[grow.developer.huaweicloud.com](https://grow.developer.huaweicloud.com/)）的签到、AI DevSpace 体验、AI 云原生实践案例、鸿蒙案例浏览和 GitCode Star，每日任务满分 110 分，不用手动点页面。纯 Node.js + Playwright 实现，可交给智能体、cron 或任意调度器定时运行。
 
-- 配好 GitCode 令牌后，**每日 4 个任务全部自动**；每周 Star 任务也能自动，按周去重
+- 配好 GitCode 令牌后，**每日 5 个任务全部自动**；每周 Star 任务也能自动，按周去重
 - 签到走接口，不是模拟点击，几秒完成
 - 每次运行发一封结果邮件（积分曲线 + 完整任务清单 + 年底积分规划），也可推送到飞书、钉钉、企业微信、Bark、Server酱
 - 邮件最底部的「积分规划」实时读取各档代金券剩余额度，算出年底能攒多少分、换哪几档最划算；下面紧跟「兑换建议」，写明一单只能抵一张券、只能抵按需/包月、券 30 天过期这些容易踩的规则
@@ -25,6 +25,7 @@
 |---|---|---|---|
 | 每日 | 签到 | +10 | ✅ 接口完成 |
 | 每日 | 体验 AI DevSpace | +30 | ✅ 打开实践中心点入口，等埋点上报 |
+| 每日 | 体验 AI 云原生实践案例 | +30 | ✅ 打开实操案例停留 35 秒，再点「开始实践」 |
 | 每日 | 浏览一个鸿蒙案例 | +10 | ✅ 打开案例页停留 40 秒 |
 | 每日 | Star 一个鸿蒙案例代码仓 | +30 | ✅ 需 GitCode 令牌 |
 | 每周 | Star 一个 Agent 开发实践中心代码仓 | +50 | ✅ 同一个令牌，按周去重 |
@@ -49,7 +50,7 @@ Star 类任务只做「加 Star」，从不取消；仓库池空了会停止请�
 
 社区里的 `hwcloud-grow` 系列脚本针对的是**旧版**成长中心（旧站的任务体系），旧站任务已下线，脚本跑通也拿不到分。
 
-本项目走新版 `grow-dataset.developer.huaweicloud.com` 接口，对齐当前实际存在的任务：签到、AI DevSpace、鸿蒙案例浏览、GitCode Star。如果你是从旧项目找过来的，直接换这个即可。
+本项目走新版 `grow-dataset.developer.huaweicloud.com` 接口，对齐当前实际存在的任务：签到、AI DevSpace、AI 云原生实践案例、鸿蒙案例浏览、GitCode Star。如果你是从旧项目找过来的，直接换这个即可。
 
 ## 快速开始
 
@@ -98,7 +99,7 @@ npm run status     # 确认能读到积分和任务
 ### 4. 跑一次
 
 ```bash
-npm run run        # 执行启用的任务（默认五项全开）
+npm run run        # 执行启用的任务（默认六项全开）
 npm run status     # 查看积分与全部任务
 npm run doctor     # 环境自检
 ```

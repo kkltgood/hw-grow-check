@@ -11,7 +11,7 @@ hw-grow-check — 华为云开发者成长中心自动化
   node src/cli.mjs doctor         环境自检
 
 环境变量：
-  GROW_TASKS=checkin,harmony,devspace,star,star-weekly  启用任务（默认五项全开）
+  GROW_TASKS=checkin,harmony,devspace,ai-practice,star,star-weekly  启用任务（默认六项全开）
   GROW_AUTH_FILE=./data/auth.json
   GROW_HEADLESS=true
   GROW_CHANNEL=chrome            本机复用系统 Chrome

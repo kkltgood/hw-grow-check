@@ -38,8 +38,8 @@ export const config = {
   // 页面语言
   locale: "zh-CN",
 
-  // 启用的任务，逗号分隔：checkin,harmony,devspace,star,star-weekly
-  tasks: env("GROW_TASKS", "checkin,harmony,devspace,star,star-weekly")
+  // 启用的任务，逗号分隔：checkin,harmony,devspace,ai-practice,star,star-weekly
+  tasks: env("GROW_TASKS", "checkin,harmony,devspace,ai-practice,star,star-weekly")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean),

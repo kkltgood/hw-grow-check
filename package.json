@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "华为云开发者成长中心自动签到与每日任务自动化：签到、AI DevSpace、鸿蒙案例、GitCode Star，每日任务满分 80 分",
+  "description": "华为云开发者成长中心自动签到与每日任务自动化：签到、AI DevSpace、AI 云原生实践案例、鸿蒙案例、GitCode Star，每日任务满分 110 分",
   "license": "MIT",
   "keywords": [
     "huaweicloud",

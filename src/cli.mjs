@@ -36,6 +36,7 @@ const TASK_IMPL = {
   checkin: () => import("./tasks/checkin.mjs"),
   harmony: () => import("./tasks/harmony-view.mjs"),
   devspace: () => import("./tasks/devspace.mjs"),
+  "ai-practice": () => import("./tasks/ai-practice.mjs"),
   star: () => import("./tasks/star-case.mjs"),
   "star-weekly": () => import("./tasks/star-weekly.mjs"),
 };

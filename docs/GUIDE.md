@@ -80,7 +80,7 @@ bash scripts/daily.sh --weekend    # 强制静默模式，用于测试或无人�
 
 退出码：`0` 成功（含「动作已做、平台延迟结算」）/ `1` 扫码超时 / `2` 有任务失败（签到没成或任务真的没跑起来）/ `3` 登录异常 / `4` 周末已发补签提醒。
 
-邮件内容包括签到结果、积分变化、登录状态、近 7 天积分曲线，以及按「每日 / 每周 / 每月 / 一次性」分组的完整任务清单。签到、Star、鸿蒙案例、DevSpace 都会等到成长中心确认结果才返回：签到最多等 5 分钟，Star / 鸿蒙 / DevSpace 最多等 10 分钟；10 分钟还没结算记「延迟结算」，不算失败。效果见 [`mail-preview/`](mail-preview/)。
+邮件内容包括签到结果、积分变化、登录状态、近 7 天积分曲线，以及按「每日 / 每周 / 每月 / 一次性」分组的完整任务清单。签到、Star、鸿蒙案例、DevSpace、AI 云原生实践案例都会等到成长中心确认结果才返回：签到最多等 5 分钟，其余任务最多等 10 分钟；10 分钟还没结算记「延迟结算」，不算失败。效果见 [`mail-preview/`](mail-preview/)。
 
 也可以单独发某一种结果：
 
@@ -193,7 +193,7 @@ CLI 退出码：`0` 正常，`1` 异常，`2` 有任务失败，`3` 登录态失
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `GROW_TASKS` | `checkin,harmony,devspace,star,star-weekly` | 启用的任务，逗号分隔 |
+| `GROW_TASKS` | `checkin,harmony,devspace,ai-practice,star,star-weekly` | 启用的任务，逗号分隔 |
 | `GROW_DATA_DIR` | `./data` | 数据目录（登录态、状态、日志） |
 | `GROW_AUTH_FILE` | `./data/auth.json` | 登录态文件 |
 | `GROW_HEADLESS` | `true` | 无头模式；本机调试可设 `false` |
@@ -244,6 +244,7 @@ chmod 700 data && chmod 600 data/*.json
 7. **`/user/tasks` 要带 `show: true`**。不带这个参数会多出一个官网页面上不显示的隐藏任务，清单就和官网对不上。
 8. **DevSpace 的完成信号是埋点，不是任务接口**。打开实践中心只发 `/api/track/visit`；点「前往AI DevSpace实践」才发 `/api/track/aishell_click`，后者返回 200 后服务端才会把 `ai_devspace_try` 标成完成。所以 `devspace` 任务必须真的点一次入口，不能只打开页面。
 9. **GitCode 的 Star 接口是 `POST /repos/{owner}/{repo}/star`，不是 `PUT /user/starred/...`**。已 Star 列表是 `GET /user/starred?per_page=100&page=N`，必须翻页，否则 Star 多了会把「已 Star」误判成「没 Star」。认证用 `PRIVATE-TOKEN` 请求头。
+10. **AI 云原生实践案例是「停留 + 点击」两个条件**。详情页停留超过 30 秒后，点「开始实践」会发 `POST /api/v1/practices/{id}/start`，之后成长中心才把 `ai_native_daily_case` 标成完成。案例优先选「码道基础」场景、预计云资源消耗「无」的，点「开始实践」只会唤起本地码道 IDE，不会在云上开资源。
 
 ## 目录结构
 
@@ -258,6 +259,7 @@ src/alert-gate.mjs   告警节奏控制（首次 / 4 小时 / 8 小时）
 src/tasks/checkin.mjs       每日签到
 src/tasks/harmony-view.mjs  浏览鸿蒙案例（停留计时）
 src/tasks/devspace.mjs      体验 AI DevSpace（点入口 + 等埋点）
+src/tasks/ai-practice.mjs   体验 AI 云原生实践案例（停留 35 秒 + 开始实践）
 src/tasks/star-case.mjs     Star 鸿蒙案例仓（每日）
 src/tasks/star-weekly.mjs   每周 Star 实践中心仓
 src/star-runner.mjs         Star 类任务公共流程（查已 Star、选仓、去重）
@@ -283,9 +285,9 @@ data/                运行时数据（含登录 Cookie，勿提交）
 
 **浏览器起不来**：`npx playwright install --with-deps chromium`。国内可设 `PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright`。
 
-**任务显示 `pending`**：只剩配置类原因——没配 GitCode 令牌、仓库池空了、页面上找不到入口。签到 / Star / 鸿蒙案例 / DevSpace 的动作做完后，都会等成长中心确认结果：签到 5 分钟，Star / 鸿蒙 / DevSpace 各 10 分钟。
+**任务显示 `pending`**：只剩配置类原因——没配 GitCode 令牌、仓库池空了、页面上找不到入口。签到 / Star / 鸿蒙案例 / DevSpace / AI 云原生实践案例的动作做完后，都会等成长中心确认结果：签到 5 分钟，其余各 10 分钟。
 
-**任务状态是 `delayed`（延迟结算）**：动作已经做完了，平台还没记分。Star 的外部校验、DevSpace 的埋点结算偶尔要 6–8 分钟，超过 10 分钟就会记成 `delayed`——这不是失败，邮件里是绿色提示，分数通常当天到账，第二天任务页会显示已完成，不用重跑。只有签到没成、或任务真的没跑起来才会记 `failed` 并发失败邮件。
+**任务状态是 `delayed`（延迟结算）**：动作已经做完了，平台还没记分。Star 的外部校验、DevSpace 的埋点和 AI 云原生案例的结算偶尔要 6–8 分钟，超过 10 分钟就会记成 `delayed`——这不是失败，邮件里是绿色提示，分数通常当天到账，第二天任务页会显示已完成，不用重跑。只有签到没成、或任务真的没跑起来才会记 `failed` 并发失败邮件。
 
 **积分没到账**：先看任务状态是 `delayed` 还是 `failed`。`delayed` 等平台结算即可；`failed` 才需要按邮件里的重跑命令补一次。
 

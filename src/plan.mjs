@@ -23,10 +23,10 @@ function ymd(date) {
 }
 
 /**
- * 兜底速率：纯自动化节奏（签到 10 + DevSpace 30 + 鸿蒙 10 + Star 30 = 80），
+ * 兜底速率：纯自动化节奏（签到 10 + DevSpace 30 + AI 云原生实践 30 + 鸿蒙 10 + Star 30 = 110），
  * 每周 Star 再 50。只在「历史数据不够算实测」时用。
  */
-export const DEFAULT_RATES = { dailyRate: 80, weeklyRate: 50 };
+export const DEFAULT_RATES = { dailyRate: 110, weeklyRate: 50 };
 
 /**
  * 从今天算到本年 12-31 还能拿多少分。

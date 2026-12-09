@@ -144,6 +144,10 @@ function readJson(file) {
  */
 function taskNote(title) {
   const t = normTitle(title);
+  if (t.includes("AI云原生") && t.includes("实践案例")) {
+    const c = readJson("ai-practice.json");
+    return c?.date === day && c.title ? `案例：${c.title}` : "";
+  }
   if (t.includes("浏览") && t.includes("鸿蒙")) {
     const c = readJson("harmony-case.json");
     return c?.date === day && c.title ? `案例：${c.title}` : "";
