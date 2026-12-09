@@ -234,7 +234,7 @@ const updateNote = updateItems.length
       T.amber,
       `官网任务有更新（${updateItems.length} 项）`,
       `${updateItems.map((x) => `· ${updateText(x, true)}`).join("<br>")}
-       <span style="display:block;margin-top:7px;color:${T.muted}">新增的任务不会自动执行；需要一起跑的话，告诉我补一条规则。</span>`,
+       <span style="display:block;margin-top:7px;color:${T.muted}">新增的任务不会自动执行；需要一起跑的话，补一条任务规则即可。</span>`,
       { bg: T.amberBg },
     )
   : "";

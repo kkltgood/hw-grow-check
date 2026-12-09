@@ -14,10 +14,12 @@
     "sign-in",
     "daily-tasks",
     "devspace",
+    "ai-native",
     "harmonyos",
     "gitcode",
     "playwright",
     "automation",
+    "email-report",
     "points"
   ],
   "engines": {
