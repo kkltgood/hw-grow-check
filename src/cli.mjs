@@ -28,6 +28,7 @@ import { mailConfigured, readMailConfig, sendMail } from "./mail.mjs";
 import { loginWithPassword, readCredentials } from "./login-password.mjs";
 import { fetchCaseRepos, fetchPracticeRepos, getGitcodeUser, listStarredRepos, readGitcodeConfig } from "./gitcode.mjs";
 import { recentSeries, recordPoints } from "./points-history.mjs";
+import { trackTaskUpdates } from "./task-watch.mjs";
 
 const log = makeLogger();
 const [cmd = "run", ...args] = process.argv.slice(2);
@@ -354,12 +355,29 @@ async function run() {
       }
     }
 
+    // 官网任务清单有没有变（新增 / 改分值 / 下线）：写进结果邮件提醒人确认
+    let taskUpdates = null;
+    try {
+      if (!missions.error) taskUpdates = trackTaskUpdates(config.dataDir, missions.missions || []);
+    } catch (e) {
+      log(`! 任务清单对比失败（不影响本次结果）：${String(e).slice(0, 120)}`);
+    }
+    if (taskUpdates) {
+      const parts = [
+        taskUpdates.added.length ? `新增 ${taskUpdates.added.length}` : "",
+        taskUpdates.changed.length ? `调整 ${taskUpdates.changed.length}` : "",
+        taskUpdates.removed.length ? `下线 ${taskUpdates.removed.length}` : "",
+      ].filter(Boolean);
+      log(`! 官网任务有更新：${parts.join("、")}（详见结果邮件）`);
+    }
+
     const summary = {
       date: today(),
       at: new Date().toISOString(),
       pointsBefore,
       pointsAfter,
       results,
+      taskUpdates,
       pending: undone.map((m) => ({
         title: m.title,
         bonus: m.bonus,

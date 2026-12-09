@@ -80,7 +80,7 @@ bash scripts/daily.sh --weekend    # 强制静默模式，用于测试或无人�
 
 退出码：`0` 成功（含「动作已做、平台延迟结算」）/ `1` 扫码超时 / `2` 有任务失败（签到没成或任务真的没跑起来）/ `3` 登录异常 / `4` 周末已发补签提醒。
 
-邮件内容包括签到结果、积分变化、登录状态、近 7 天积分曲线，以及按「每日 / 每周 / 每月 / 一次性」分组的完整任务清单。签到、Star、鸿蒙案例、DevSpace、AI 云原生实践案例都会等到成长中心确认结果才返回：签到最多等 5 分钟，其余任务最多等 10 分钟；10 分钟还没结算记「延迟结算」，不算失败。效果见 [`mail-preview/`](mail-preview/)。
+邮件内容包括签到结果、积分变化、登录状态、近 7 天积分曲线，以及按「每日 / 每周 / 每月 / 一次性」分组的完整任务清单。每次运行会把官网任务清单和上次快照比对，有新增、分值调整或下线时，邮件里会多一块「官网任务有更新」并逐条列出。签到、Star、鸿蒙案例、DevSpace、AI 云原生实践案例都会等到成长中心确认结果才返回：签到最多等 5 分钟，其余任务最多等 10 分钟；10 分钟还没结算记「延迟结算」，不算失败。效果见 [`mail-preview/`](mail-preview/)。
 
 也可以单独发某一种结果：
 
@@ -220,6 +220,8 @@ CLI 退出码：`0` 正常，`1` 异常，`2` 有任务失败，`3` 登录态失
 | `data/auth.b64` | 登录态 base64，导入导出时生成 |
 | `data/login-qr.png` | 登录二维码截图 |
 | `data/state.json`、`data/points-history.json` | 当次执行结果与积分历史 |
+| `data/tasks-snapshot.json` | 上次运行的任务清单快照，用于检测官网任务变化 |
+| `data/ai-practice.json`、`data/harmony-case.json` | 当天做的案例名（结果邮件里显示） |
 | `data/star-case.json`、`data/star-weekly.json` | Star 池统计与待结算记录 |
 | `data/alert-state.json` | 告警节流状态 |
 
@@ -269,6 +271,7 @@ src/mail-ui.mjs      邮件版式零件
 src/mail-result.mjs  结果邮件
 src/chart.mjs        7 天积分曲线（无头浏览器渲染 PNG）
 src/points-history.mjs  积分历史
+src/task-watch.mjs  官网任务清单快照与变化检测
 src/notify.mjs       webhook 推送与失败告警
 src/help.txt         `--help` 文本
 scripts/daily.sh     登录 + 任务 + 结果邮件

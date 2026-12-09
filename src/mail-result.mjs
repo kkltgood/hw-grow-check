@@ -198,6 +198,48 @@ const tasks = withStarProgress(
 const signBonus = Number((tasks.find((m) => /签到/.test(m.title || "")) || {}).bonus) || 10;
 
 /**
+ * 官网任务清单变化：cli 每次运行会把任务列表和上次快照比对，差异写进 state。
+ * 新增 / 调整分值 / 下线都要在邮件里说一声，免得任务改版了还以为自动化都覆盖了。
+ */
+const CYCLE_SHORT = { DAILY: "每日", WEEKLY: "每周", MONTHLY: "每月", LIMIT: "一次性", ONCE: "一次性", ONETIME: "一次性", ONE_TIME: "一次性" };
+const cycleShort = (c) => CYCLE_SHORT[String(c || "").toUpperCase()] || "其他";
+const taskUpdates = todayState ? s.taskUpdates : null;
+const updateItems = taskUpdates
+  ? [
+      ...(taskUpdates.added || []).map((t) => ({ kind: "added", t })),
+      ...(taskUpdates.changed || []).map((t) => ({ kind: "changed", t })),
+      ...(taskUpdates.removed || []).map((t) => ({ kind: "removed", t })),
+    ]
+  : [];
+
+function updateText({ kind, t }, html = false) {
+  const title = html ? esc(t.title) : t.title;
+  if (kind === "added") return `新增 ${title}（${cycleShort(t.cycle)}，+${t.bonus}）`;
+  if (kind === "removed") return `下线 ${title}（原 ${cycleShort(t.cycle)} +${t.bonus}）`;
+  const parts = (t.changes || []).map((c) => {
+    if (c.field === "bonus") return `+${c.from} → +${c.to}`;
+    if (c.field === "title") {
+      const from = html ? esc(c.from) : c.from;
+      const to = html ? esc(c.to) : c.to;
+      return `改名「${from}」→「${to}」`;
+    }
+    return `${cycleShort(c.from)} → ${cycleShort(c.to)}`;
+  });
+  return `调整 ${title}：${parts.join("、")}`;
+}
+
+const updatePlain = updateItems.map((x) => updateText(x)).join("；");
+const updateNote = updateItems.length
+  ? notice(
+      T.amber,
+      `官网任务有更新（${updateItems.length} 项）`,
+      `${updateItems.map((x) => `· ${updateText(x, true)}`).join("<br>")}
+       <span style="display:block;margin-top:7px;color:${T.muted}">新增的任务不会自动执行；需要一起跑的话，告诉我补一条规则。</span>`,
+      { bg: T.amberBg },
+    )
+  : "";
+
+/**
  * 「今天加了多少分」不等于「该加的分都到了」：delayed 是动作做完、平台还没记账，
  * failed 是干脆没跑完。只要有一项没到账，头部就不能是绿色 —— 绿色会让人以为
  * 今天的分全齐了，实际等到晚上才发现少了一笔（12-07 就这么漏看了每周 Star 的 50 分）。
@@ -243,6 +285,7 @@ if (REMIND) {
   lines = [
     `原因：${reason}`,
     `时间：${day} ${hhmm}（${weekday}）`,
+    ...(updateItems.length ? [`官网任务有更新：${updatePlain}`] : []),
     `影响：今天没有签到，积分不会增加`,
     "处理：手机打开成长中心，登录后点签到（约 20 秒）",
   ];
@@ -265,7 +308,8 @@ if (REMIND) {
        2. 没登录就先登录（账号密码 + 短信验证码，只需一次）<br>
        3. 在「每日签到」任务卡片上点「签到」`,
       { bg: T.orangeBg },
-    )}`;
+    )}
+    ${updateNote}`;
 
   html = shell({
     band: band({
@@ -552,6 +596,7 @@ if (REMIND) {
       ${row("登录状态", "有效")}
       ${row("下次执行", `明天 ${RUN_AT}`)}
     </table>
+    ${updateNote}
     ${chartBlock}
     ${tasksBlock(tasks, { showHeader: false, showChips: false })}
     ${delayNote}
@@ -566,6 +611,7 @@ if (REMIND) {
       : []),
     `时间：${day} ${hhmm}（${weekday}）`,
   ];
+  if (updateItems.length) lines.push(`官网任务有更新：${updatePlain}`);
   if (plan) {
     lines.push(
       `积分规划：预计 ${plan.end} 到 ${plan.projected} 分（按${plan.rateSource} ${plan.dailyRate} 分/天推算），建议换 ${formatCombo(plan.redeem.items) || "—"} = ${plan.redeem.value} 元（耗 ${plan.redeem.used} 分）`,
@@ -719,6 +765,7 @@ if (REMIND) {
   lines = [
     `原因：${fail.subtitle}`,
     `时间：${day} ${hhmm}（${weekday}）`,
+    ...(updateItems.length ? [`官网任务有更新：${updatePlain}`] : []),
     otherTasks
       ? `影响：签到分已到账，这 ${failedTasks.length} 项还没跑完：${failedTasks.map((r) => r.title).join("、")}`
       : `影响：今天这 ${signBonus} 分还没到账`,
@@ -787,7 +834,8 @@ if (REMIND) {
       ${row("登录状态", fail.session, fail.sessionColor)}
       ${row("失败环节", `<span style="font-weight:400;color:${T.muted}">${esc(fail.stage)}</span>`)}
     </table>
-    ${fixBlock}`;
+    ${fixBlock}
+    ${updateNote}`;
 
   html = shell({
     band: band({
@@ -801,6 +849,8 @@ if (REMIND) {
     footer: footerText(`下次执行：明天 ${RUN_AT}`),
   });
 }
+
+if (updateItems.length) subject += "｜任务有更新";
 
 const text = [subject, "", ...lines].join("\n");
 
