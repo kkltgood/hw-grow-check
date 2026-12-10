@@ -238,6 +238,7 @@ CLI 退出码：`0` 正常，`1` 异常，`2` 有任务失败，`3` 登录态失
 | `data/state.json`、`data/points-history.json` | 当次执行结果与积分历史 |
 | `data/tasks-snapshot.json` | 上次运行的任务清单快照，用于检测官网任务变化 |
 | `data/ai-practice.json`、`data/harmony-case.json` | 当天做的案例名（结果邮件里显示） |
+| `data/ai-practice-debug.json` | AI 云原生案例每次尝试的明细（卡在列表/详情/按钮/开始接口哪一步） |
 | `data/star-case.json`、`data/star-weekly.json` | Star 池统计与待结算记录 |
 | `data/alert-state.json` | 告警节流状态 |
 
@@ -263,6 +264,7 @@ chmod 700 data && chmod 600 data/*.json
 8. **DevSpace 的完成信号是埋点，不是任务接口**。打开实践中心只发 `/api/track/visit`；点「前往AI DevSpace实践」才发 `/api/track/aishell_click`，后者返回 200 后服务端才会把 `ai_devspace_try` 标成完成。所以 `devspace` 任务必须真的点一次入口，不能只打开页面。
 9. **GitCode 的 Star 接口是 `POST /repos/{owner}/{repo}/star`，不是 `PUT /user/starred/...`**。已 Star 列表是 `GET /user/starred?per_page=100&page=N`，必须翻页，否则 Star 多了会把「已 Star」误判成「没 Star」。认证用 `PRIVATE-TOKEN` 请求头。
 10. **AI 云原生实践案例是「停留 + 点击」两个条件**。详情页停留超过 30 秒后，点「开始实践」会发 `POST /api/v1/practices/{id}/start`，之后成长中心才把 `ai_native_daily_case` 标成完成。案例优先选「码道基础」场景、预计云资源消耗「无」的，点「开始实践」只会唤起本地码道 IDE，不会在云上开资源。
+11. **实践中心偶尔会整体 504**。`aidevbp` 的列表/详情接口走 nginx 网关，上游超时时返回 HTML 504，页面上的「开始实践」按钮会不渲染或不可点。`ai-practice` 会重试列表、逐个案例检查详情接口状态，全部失败就快速返回 `pending`，不再空等 10 分钟；每次尝试的明细写在 `data/ai-practice-debug.json`，方便判断是平台故障还是页面改版。
 
 ## 目录结构
 
@@ -307,6 +309,8 @@ data/                运行时数据（含登录 Cookie，勿提交）
 **任务显示 `pending`**：只剩配置类原因——没配 GitCode 令牌、仓库池空了、页面上找不到入口。签到 / Star / 鸿蒙案例 / DevSpace / AI 云原生实践案例的动作做完后，都会等成长中心确认结果：签到 5 分钟，其余各 10 分钟。
 
 **任务状态是 `delayed`（延迟结算）**：动作已经做完了，平台还没记分。Star 的外部校验、DevSpace 的埋点和 AI 云原生案例的结算偶尔要 6–8 分钟，超过 10 分钟就会记成 `delayed`——这不是失败，邮件里是绿色提示，分数通常当天到账，第二天任务页会显示已完成，不用重跑。只有签到没成、或任务真的没跑起来才会记 `failed` 并发失败邮件。
+
+**AI 云原生实践案例显示 `pending`，日志写「案例列表接口 504」或「案例详情接口 504」**：实践中心网关超时，不是登录或代码问题。任务会快速跳过并把每个案例卡在哪一步写进 `data/ai-practice-debug.json`；等平台恢复后补跑一次即可：`GROW_TASKS=ai-practice node src/cli.mjs run`（每天只算一次）。
 
 **邮件里没有「官网任务有更新」**：说明这次拉到的任务清单和 `data/tasks-snapshot.json` 快照一致，没有新增、调分、改名或下线。首次运行只建基线、不提醒；有差异时才会出现提示块。
 

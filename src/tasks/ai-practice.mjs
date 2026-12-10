@@ -10,6 +10,11 @@
  * 这类案例是打开本地码道 IDE，不会在云上开资源，点了也不花钱。
  * 按日期轮换，避免每天都点同一个案例；轮到的案例要是没「开始实践」按钮，
  * 就按顺序试下一个，最多试 3 个。
+ *
+ * 实践中心偶尔会整体 504（nginx 网关超时）：列表或详情接口拿不到数据时，
+ * 按钮要么不渲染、要么是灰的，点了也不会发 /start。这种情况要快速跳过并
+ * 在结果里说清是「接口 504」，而不是含糊地写「点击了但没捕获到请求」。
+ * 每次尝试都会落盘到 data/ai-practice-debug.json，方便第二天排查。
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,6 +38,8 @@ const TARGET = "体验AI云原生实践案例";
 const TASK_TAG = "ai_native_daily_case";
 const DWELL_MS = 35_000;
 const MAX_TRIES = 3;
+/** 点了但没捕获到 /start 时，最多再确认 1 分钟，不白等 10 分钟 */
+const CLICK_CONFIRM_MS = 60_000;
 
 const norm = (s) => (s || "").replace(/\s+/g, "");
 
@@ -56,23 +63,52 @@ function findMission(missions, title) {
 }
 
 /**
- * 拉实操案例列表。接口必须跑在 aidevbp 页面上下文里（带 SSO Cookie），
- * 页面被跳到登录页时 fetch 会拿到 HTML，这里按「解析失败」处理。
+ * 在 aidevbp 页面上下文里 GET 一个接口，返回解析后的 JSON。
+ * 5xx / 空响应 / HTML 网关页都算失败；重试 2 次，仍然失败就把状态码带回去。
  */
-async function fetchPractices(tab) {
-  const res = await tab.evaluate(async (base) => {
-    const r = await fetch(`${base}/api/v1/practices?page=1&page_size=60&sort=latest`, { credentials: "include" });
-    return { status: r.status, text: await r.text() };
-  }, BASE);
-  if (res.status === 401) return { error: "not-login" };
-  let json = null;
-  try {
-    json = JSON.parse(res.text);
-  } catch {
-    return { error: "案例列表接口返回的不是 JSON（可能被跳到登录页）" };
+async function fetchJson(tab, url, { retries = 2 } = {}) {
+  let last = { status: 0 };
+  for (let i = 0; i <= retries; i += 1) {
+    const res = await tab.evaluate(async (u) => {
+      try {
+        const r = await fetch(u, { credentials: "include" });
+        return { status: r.status, text: await r.text() };
+      } catch (e) {
+        return { status: 0, text: String(e) };
+      }
+    }, url);
+    let json = null;
+    try {
+      json = JSON.parse(res.text);
+    } catch {
+      /* 504 网关页是 HTML，按失败处理 */
+    }
+    if (res.status >= 200 && res.status < 300 && json?.code === "OK") {
+      return { ok: true, status: res.status, json };
+    }
+    // 401 / code=10001 是未登录，重试也没用，直接带回去
+    if (res.status === 401 || json?.code === 10001) {
+      return { ok: false, status: res.status, json, notLogin: true };
+    }
+    last = { status: res.status, json };
+    if (i < retries) await tab.waitForTimeout(1500 * (i + 1));
   }
-  const items = json?.data?.items;
-  if (!Array.isArray(items)) return { error: "案例列表接口返回结构异常" };
+  return { ok: false, status: last.status, json: last.json, transient: last.status === 0 || last.status >= 500 };
+}
+
+/** 拉实操案例列表 */
+async function fetchPractices(tab) {
+  const r = await fetchJson(tab, `${BASE}/api/v1/practices?page=1&page_size=60&sort=latest`);
+  if (!r.ok) {
+    if (r.notLogin) return { error: "not-login", status: r.status };
+    return {
+      error: r.status ? `案例列表接口 ${r.status}` : "案例列表接口请求失败",
+      status: r.status,
+      transient: r.transient,
+    };
+  }
+  const items = r.json?.data?.items;
+  if (!Array.isArray(items)) return { error: "案例列表接口返回结构异常", status: r.status, transient: true };
   return { items };
 }
 
@@ -106,6 +142,40 @@ function savePractice({ id, title, url, startedAt }) {
   }
 }
 
+/** 每次尝试的明细：失败时用来回答「到底卡在哪一步」 */
+function saveDebug(payload) {
+  try {
+    mkdirSync(config.dataDir, { recursive: true });
+    writeFileSync(
+      join(config.dataDir, "ai-practice-debug.json"),
+      JSON.stringify({ date: today(), at: new Date().toISOString(), ...payload }, null, 2),
+      "utf8",
+    );
+  } catch {
+    /* 忽略 */
+  }
+}
+
+/** 尝试明细 → 一句能写进邮件的结果 */
+function summarize(attempts, listError) {
+  if (listError) return `${listError}，实践中心今天打不开`;
+  // 只要有 5xx，就优先说平台异常，别被后面「没按钮」的尝试盖过去
+  const gateway = attempts.find((a) => (a.stage === "detail" || a.stage === "start") && a.status >= 500);
+  if (gateway) {
+    return gateway.stage === "detail"
+      ? `案例详情接口 ${gateway.status}（网关异常），页面没能打开`
+      : `开始实践接口 ${gateway.status}（网关异常）`;
+  }
+  const last = attempts[attempts.length - 1];
+  if (!last) return "没有找到可用的实操案例";
+  if (last.stage === "detail") return `案例详情接口 ${last.status}（网关异常），页面没能打开`;
+  if (last.stage === "disabled") return "开始实践按钮不可点（页面未就绪或未登录）";
+  if (last.stage === "click") return last.error ? `点不到开始实践按钮（${last.error}）` : "点击后页面没有发出开始请求";
+  if (last.stage === "start") return `开始实践接口 ${last.status}${last.code ? `（${last.code}）` : ""}`;
+  if (last.stage === "no-button") return "案例页没有开始实践按钮";
+  return "没能在案例页完成开始实践";
+}
+
 export async function run({ page, context, log }) {
   const before = await getUserTasks(page).catch(() => ({ missions: [] }));
   if (before.error === "not-login") return { status: "failed", detail: "登录态失效" };
@@ -114,8 +184,9 @@ export async function run({ page, context, log }) {
   }
 
   const tab = await context.newPage();
+  const attempts = [];
+  let listError = null;
   let clickOk = false;
-  let clickDetail = "";
   let chosen = null;
 
   try {
@@ -127,16 +198,43 @@ export async function run({ page, context, log }) {
 
     const list = await fetchPractices(tab);
     if (list.error) {
-      return { status: list.error === "not-login" ? "failed" : "pending", detail: list.error === "not-login" ? "登录态失效" : list.error };
+      if (list.error === "not-login") {
+        saveDebug({ stage: "list", status: list.status, error: "not-login", attempts });
+        return { status: "failed", detail: "登录态失效（实践中心未登录）" };
+      }
+      listError = list.error;
+      saveDebug({ stage: "list", status: list.status, error: list.error, attempts });
+      log?.(`${list.error}，实践中心今天打不开`);
+      return { status: "pending", detail: `${list.error}，实践中心今天打不开；明天会重试` };
     }
     const candidates = pickPractice(list.items);
     if (!candidates?.length) {
+      saveDebug({ stage: "pick", attempts });
       return { status: "pending", detail: "实践广场里没找到免费的实操案例（可能已改版），今天未完成" };
     }
 
-    let respBody = null;
     for (const p of candidates.slice(0, MAX_TRIES)) {
+      // 详情接口在 goto 时发出，先挂监听再导航，避免响应早于监听
+      const detailWait = tab
+        .waitForResponse((res) => res.url().split("?")[0] === `${BASE}/api/v1/practices/${p.id}`, { timeout: 15_000 })
+        .catch(() => null);
+
       await tab.goto(`${BASE}/practices/${p.id}`, { waitUntil: "domcontentloaded", timeout: 90_000 });
+      const detailResp = await detailWait;
+
+      if (detailResp) {
+        const ds = detailResp.status();
+        const dj = await detailResp.json().catch(() => null);
+        if (ds === 401 || dj?.code === 10001) {
+          saveDebug({ stage: "detail", status: ds, error: "not-login", attempts });
+          return { status: "failed", detail: "登录态失效（案例详情未登录）" };
+        }
+        if (ds !== 200 || dj?.code !== "OK") {
+          attempts.push({ id: p.id, title: p.title, stage: "detail", status: ds });
+          log?.(`案例《${p.title}》详情接口返回 ${ds}，换下一个`);
+          continue;
+        }
+      }
 
       const btn = tab.locator("button.start-button", { hasText: "开始实践" }).first();
       // 详情内容是前端异步渲染的，等按钮出来再算浏览时间
@@ -145,7 +243,17 @@ export async function run({ page, context, log }) {
         .then(() => true)
         .catch(() => false);
       if (!visible) {
+        attempts.push({ id: p.id, title: p.title, stage: "no-button" });
         log?.(`案例《${p.title}》没有「开始实践」按钮，换下一个`);
+        continue;
+      }
+
+      const disabled = await btn
+        .evaluate((el) => el.disabled === true || el.getAttribute("aria-disabled") === "true")
+        .catch(() => true);
+      if (disabled) {
+        attempts.push({ id: p.id, title: p.title, stage: "disabled" });
+        log?.(`案例《${p.title}》的开始实践按钮不可点，换下一个`);
         continue;
       }
 
@@ -164,44 +272,72 @@ export async function run({ page, context, log }) {
         )
         .catch(() => null);
 
-      await btn.click({ timeout: 15_000 }).catch((e) => log?.(`点击「开始实践」失败：${String(e).slice(0, 120)}`));
+      let clickError = null;
+      await btn.click({ timeout: 15_000 }).catch((e) => {
+        clickError = String(e).replace(/\s+/g, " ").slice(0, 120);
+        log?.(`点击「开始实践」失败：${clickError}`);
+      });
       const resp = await waiting;
+
       if (!resp) {
-        clickDetail = "点击了「开始实践」，但没捕获到开始请求";
+        attempts.push({
+          id: p.id,
+          title: p.title,
+          stage: "click",
+          status: clickError ? "click-error" : "no-request",
+          error: clickError || null,
+        });
+        // 响应没捕获不等于没完成，快速确认一次
+        const after = await getUserTasks(page).catch(() => ({ missions: [] }));
+        if (findMission(after.missions || [], TARGET)?.done) {
+          clickOk = true;
+          savePractice({ id: p.id, title: p.title, url: `${BASE}/practices/${p.id}`, startedAt: new Date().toISOString() });
+          break;
+        }
         continue;
       }
 
       const status = resp.status();
-      respBody = await resp.json().catch(() => null);
+      const respBody = await resp.json().catch(() => null);
       if (status === 401 || respBody?.code === 10001) {
+        saveDebug({ stage: "start", status, attempts });
         return { status: "failed", detail: "登录态失效（开始实践接口返回 401）" };
       }
       if (status >= 200 && status < 300 && respBody?.code === "OK") {
         clickOk = true;
-        clickDetail = "已点击「开始实践」";
         savePractice({ id: p.id, title: p.title, url: `${BASE}/practices/${p.id}`, startedAt: new Date().toISOString() });
         break;
       }
-      clickDetail = `「开始实践」接口返回异常（${status} ${respBody?.code || ""} ${respBody?.message || ""}）`.trim();
-      log?.(clickDetail);
+      attempts.push({
+        id: p.id,
+        title: p.title,
+        stage: "start",
+        status,
+        code: respBody?.code || null,
+        message: respBody?.message || null,
+      });
+      log?.(`案例《${p.title}》开始实践接口返回 ${status}，换下一个`);
     }
 
-    if (!chosen) {
-      return { status: "pending", detail: `试了 ${Math.min(MAX_TRIES, candidates.length)} 个案例都找不到「开始实践」入口（可能已改版），今天未完成` };
-    }
+    saveDebug({ clickOk, chosen: chosen && { id: chosen.id, title: chosen.title }, attempts, listError });
   } catch (e) {
+    saveDebug({ clickOk, chosen: chosen && { id: chosen.id, title: chosen.title }, attempts, listError, error: String(e).slice(0, 200) });
     // 这是可选的加分任务，页面异常不应把当天签到结果带成失败
     return { status: "pending", detail: `AI 云原生实践中心执行异常：${String(e).slice(0, 120)}` };
   } finally {
     await tab.close().catch(() => {});
   }
 
-  // 回查成长中心任务状态：一般几秒就翻转，最多等 10 分钟
+  if (!chosen) {
+    return { status: "pending", detail: `${summarize(attempts, listError)}；今天未完成` };
+  }
+
+  // 有点击动作时，才值得再等结算；没点成就别等 10 分钟
   const settled = await waitForResult({
     page,
     log,
     label: "AI 云原生实践案例",
-    timeoutMs: SETTLE_WAIT_MS,
+    timeoutMs: clickOk ? SETTLE_WAIT_MS : CLICK_CONFIRM_MS,
     check: async () => {
       const after = await getUserTasks(page).catch(() => ({ missions: [] }));
       if (after.error === "not-login") return { done: false, error: "not-login" };
@@ -227,6 +363,6 @@ export async function run({ page, context, log }) {
 
   return {
     status: "pending",
-    detail: `${clickDetail || "没能在案例页完成点击"}，${SETTLE_MINUTES} 分钟内任务也未完成`,
+    detail: `${summarize(attempts, listError)}（试了 ${attempts.length} 个案例），今天未完成`,
   };
 }

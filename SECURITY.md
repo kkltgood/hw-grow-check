@@ -13,6 +13,7 @@
 | `data/state.json`、`data/points-history.json` | 执行结果与积分历史 |
 | `data/tasks-snapshot.json` | 官网任务清单快照，用于检测任务变化 |
 | `data/ai-practice.json`、`data/harmony-case.json` | 当天做的案例名 |
+| `data/ai-practice-debug.json` | AI 云原生案例每次尝试的明细（接口状态、卡在哪一步） |
 | `data/star-case.json`、`data/star-weekly.json` | Star 池统计与待结算记录 |
 | `data/alert-state.json` | 告警节流状态 |
 
