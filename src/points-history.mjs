@@ -72,14 +72,25 @@ export function measuredDailyRate(list, days = 14) {
   return Math.max(0, Math.round(med));
 }
 
-/** 取最近 n 天的序列（含没记录的日子，points 为 null），用于画断点曲线 */
+/**
+ * 取最近 n 天的序列（含没记录的日子，points 为 null），用于画断点曲线。
+ *
+ * 窗口开头几天如果没记录（周末不跑、漏跑），不能直接空着——积分是累计值，
+ * 那些天等于前一天的点数。历史里有窗口之前的记录时，把它挂在第一项上（carry），
+ * 交给画图逻辑在最左边补一段平线；否则窗口前 7 天都在空着，看起来像数据丢了。
+ */
 export function recentSeries(dataDir, days = 7, endDate = new Date()) {
-  const map = new Map(readHistory(dataDir).map((r) => [r.date, r.points]));
+  const history = readHistory(dataDir);
+  const map = new Map(history.map((r) => [r.date, r.points]));
   const out = [];
   for (let i = days - 1; i >= 0; i--) {
     const d = new Date(endDate.getTime() - i * 86400000);
     const key = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(d);
     out.push({ date: key, md: key.slice(5), points: map.has(key) ? map.get(key) : null });
+  }
+  if (out.length && out[0].points == null) {
+    const prior = history.filter((r) => r.date < out[0].date).slice(-1)[0];
+    if (prior) out[0].carry = prior.points;
   }
   return out;
 }

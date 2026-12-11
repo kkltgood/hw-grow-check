@@ -33,10 +33,24 @@ function niceScale(minV, maxV, targetTicks = 4) {
   return { min, max: max === min ? min + step : max, ticks };}
 
 function buildSvg(series) {
-  const known = series.filter((p) => p.points != null);
-  if (!known.length) return null;
+  // 积分是累计值：没有记录的那天不会有变化，沿用前一天的值画平线。
+  // 窗口第一天之前有记录时（series[0].carry），整段平线从那天接过来，
+  // 否则最左边几天会空着、看着像数据丢了。
+  let lastKnown = series[0] && series[0].points == null && Number.isFinite(series[0].carry) ? series[0].carry : null;
+  const filled = series.map((p) => {
+    if (p.points != null) {
+      lastKnown = p.points;
+      return { ...p, value: p.points, measured: true };
+    }
+    return lastKnown == null
+      ? { ...p, value: null, measured: false }
+      : { ...p, value: lastKnown, measured: false };
+  });
 
-  const values = known.map((p) => p.points);
+  // 补出来的平线也要算进纵轴范围，否则会画到坐标轴外面、压住日期标签
+  const values = filled.filter((p) => p.value != null).map((p) => p.value);
+  if (!values.length) return null;
+
   const { min, max, ticks } = niceScale(Math.min(...values), Math.max(...values));
 
   const plotW = W - PAD.left - PAD.right;
@@ -51,19 +65,6 @@ function buildSvg(series) {
     const yy = y(v);
     return `<line x1="${PAD.left}" y1="${yy.toFixed(1)}" x2="${W - PAD.right}" y2="${yy.toFixed(1)}" stroke="#eef2f7" stroke-width="1"/>
       <text x="${PAD.left - 8}" y="${(yy + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="#9aa6b2">${v}</text>`;
-  });
-
-  // 积分是累计值：没有记录的那天不会有变化，沿用前一天的值画平线。
-  // 首个记录之前的日子无法推断，留空（不画）。
-  let lastKnown = null;
-  const filled = series.map((p) => {
-    if (p.points != null) {
-      lastKnown = p.points;
-      return { ...p, value: p.points, measured: true };
-    }
-    return lastKnown == null
-      ? { ...p, value: null, measured: false }
-      : { ...p, value: lastKnown, measured: false };
   });
 
   // 线段：连续有值的点连成一条；只有首个记录之前会断开
@@ -86,17 +87,22 @@ function buildSvg(series) {
     )
     .join("");
 
-  // 点：有记录的画实心并标数值；推断出来的画小空心点，不标数值，避免把推测说成事实
+  // 点：有记录的画实心绿点、深色标数值；推断出来的画小空心灰点、浅灰标数值，
+  // 让人一眼看出哪些是当天真实签到、哪些是沿用前一天。
+  // 连续几天都没记录时数值一样，只在第一处标一次，免得同一串数字叠在横轴上
   const dots = filled
     .map((p, i) => {
       if (p.value == null) return "";
       const px = x(i);
       const py = y(p.value);
+      const repeat = i > 0 && filled[i - 1]?.value === p.value;
       if (!p.measured) {
         // 当天没有在本机签到：积分沿用前一日，照样标数字，但用灰点和浅灰字区分开
         const lx = Math.min(Math.max(px, PAD.left + 14), W - PAD.right - 14);
-        return `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-        <text x="${lx.toFixed(1)}" y="${(py - 9).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="400" fill="#9aa6b2">${p.value}</text>`;
+        const label = repeat
+          ? ""
+          : `<text x="${lx.toFixed(1)}" y="${(py - 9).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="400" fill="#9aa6b2">${p.value}</text>`;
+        return `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>${label}`;
       }
       const lx = Math.min(Math.max(px, PAD.left + 14), W - PAD.right - 14);
       return `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3.5" fill="#fff" stroke="#16a34a" stroke-width="2"/>
