@@ -88,21 +88,18 @@ function buildSvg(series) {
     .join("");
 
   // 点：有记录的画实心绿点、深色标数值；推断出来的画小空心灰点、浅灰标数值，
-  // 让人一眼看出哪些是当天真实签到、哪些是沿用前一天。
-  // 连续几天都没记录时数值一样，只在第一处标一次，免得同一串数字叠在横轴上
+  // 让人一眼看出哪些是当天真实签到、哪些是沿用前一天。每个点都标数字，
+  // 数值相同也照标——空白会让人以为那天没数据。
   const dots = filled
     .map((p, i) => {
       if (p.value == null) return "";
       const px = x(i);
       const py = y(p.value);
-      const repeat = i > 0 && filled[i - 1]?.value === p.value;
       if (!p.measured) {
         // 当天没有在本机签到：积分沿用前一日，照样标数字，但用灰点和浅灰字区分开
         const lx = Math.min(Math.max(px, PAD.left + 14), W - PAD.right - 14);
-        const label = repeat
-          ? ""
-          : `<text x="${lx.toFixed(1)}" y="${(py - 9).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="400" fill="#9aa6b2">${p.value}</text>`;
-        return `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>${label}`;
+        return `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+        <text x="${lx.toFixed(1)}" y="${(py - 9).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="400" fill="#9aa6b2">${p.value}</text>`;
       }
       const lx = Math.min(Math.max(px, PAD.left + 14), W - PAD.right - 14);
       return `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3.5" fill="#fff" stroke="#16a34a" stroke-width="2"/>
